@@ -71,7 +71,7 @@ def configure(**options):
         s = json.load(f)
     t = s["session_settings"]
     put(t, "headset.max_prediction_ms", QUEST_AHEAD)
-    write_override(quest_ahead_ms=QUEST_AHEAD, phase_ms=round(PHASE * 90 / o["fps"], 1))
+    write_override(quest_ahead_ms=QUEST_AHEAD, predict_ms=[QUEST_AHEAD, 10], phase_ms=round(PHASE * 90 / o["fps"], 1))
     put(t, "headset.position_recentering_mode.variant", "Disabled")
     put(t, "headset.rotation_recentering_mode.variant", "Disabled")
     put(t, "headset.controllers.enabled", True)

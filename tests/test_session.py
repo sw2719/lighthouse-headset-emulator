@@ -217,6 +217,23 @@ class Running(unittest.TestCase):
         self.assertNotIn("mount", session.alvr.read_override())
 
 
+class Picture(unittest.TestCase):
+    def test_everything_the_patch_needs(self):
+        """A new user's file must have what was tuned, not only the old one's."""
+        with tempfile.TemporaryDirectory() as d:
+            a = session.alvr
+            old = a.SESSION, a.OVERRIDE, a.put
+            a.SESSION, a.OVERRIDE, a.put = os.path.join(d, "s.json"), os.path.join(d, "o.txt"), lambda *_: None
+            try:
+                with open(a.SESSION, "w") as f:
+                    json.dump({"session_settings": {"headset": {"controllers": {"content": dict.fromkeys(a.GRIP_AGAIN)}}, "extra": {}}}, f)
+                a.configure(fps=72)
+                got = a.read_override()
+                self.assertEqual((got["quest_ahead_ms"], got["predict_ms"], got["phase_ms"]), (["55"], ["55", "10"], ["37.5"]))
+            finally:
+                a.SESSION, a.OVERRIDE, a.put = old
+
+
 class NewHeadset(unittest.TestCase):
     """The profile of a first start must hold no room: that is what makes SteamVR open Room Setup."""
 

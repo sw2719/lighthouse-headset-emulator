@@ -15,7 +15,7 @@
 //   universe N                     the base stations' universe, until the tracker says it: SteamVR looks for the room of
 //                                  a new headset at once, and opens Room Setup when it doesn't know the universe
 // ALVR's settings must have max_prediction_ms below the delay of the video (or the app predicts less than that),
-// steamvr_pipeline_frames 0 and no recentering (tools/alvr.py does that).
+// steamvr_pipeline_frames 0 and no recentering (emulator/alvr.py does that).
 #pragma once
 #include <cstdint>
 
