@@ -2,11 +2,11 @@
 
 Turn your Quest into a not really native SteamVR headset, with a headset tracker and ALVR's streaming!
 
-Note that this project is impractical in any way, and you should use a normal streamer and tools such as Space Calibrator, Space Override or LHSync
+Note that this project is not practical in any way, and you should use a normal streamer and tools such as Space Calibrator, Space Override or LHSync
 for playing games and calibrating play spaces.
 This is only for trying/testing out the native SteamVR experience such as room setup and chaperone, with a Quest headset.
 
-Since it uses native SteamVR tracking, the roomscale size limit of 2m x 1.5m applies as well. I haven't checked if third party tools that alter chaperone work with this.
+Since it uses native SteamVR tracking, roomscale's size requirement of 2m x 1.5m applies as well. I haven't checked if third party tools that alter chaperone work with this.
 
 > **Mind the walls.** With *Pause Quest boundary* on, the Quest doesn't warn you, only SteamVR's boundary does, and that
 > relies on the tracker. If the view freezes or jumps, stand still.
