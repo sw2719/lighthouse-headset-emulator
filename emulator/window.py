@@ -18,6 +18,18 @@ COLOR = {OK: "#3ecf8e", WARN: "#f5b83d", BAD: "#ff6467", WAIT: "#6ea1ff"}
 ACTIONS = {"learn": "Learn", "wifi": "Restart", "clear": "Clear", "room": "Set up"}
 SLOW = ("Starting", "Stopping", "Clearing", "Restarting Wi-Fi")  # nothing to look at meanwhile
 WIDTH = 440
+# The settings: (key, name) for a switch or a slider, and the words for session.CHOICES where there are few.
+PAGES = {
+    "Picture": [("resolution", "Resolution", *session.RESOLUTIONS), ("fps", "Frame rate", "72 Hz", "90 Hz"),
+                ("sharp_area", "Sharp area", "Small", "Medium", "Large"), ("sharpen", "Sharpening")],
+    "Encoder": [("codec", "Codec", "H.264", "HEVC", "AV1"), ("bitrate", "Bitrate, Mbit/s"), ("preset", "Preset", "Fast", "Balanced", "Quality"),
+                ("multi_pass", "Two passes", "Off", "Quarter", "Full"), ("quantization", "Adaptive quality", "Off", "Spatial", "Temporal"),
+                ("ten_bit", "10-bit color (HEVC)")],
+    "Color": [("brightness", "Brightness, %"), ("contrast", "Contrast, %"), ("saturation", "Saturation, %"), ("gamma", "Gamma, %")],
+    "Sound": [("sound", "Quest speakers"), ("sound_buffer", "Sound buffer, ms"), ("mute_pc", "Mute PC speakers"), ("microphone", "Microphone"),
+              ("mic_buffer", "Mic buffer, ms")],
+    "Quest": [("pause_boundary", "Pause Quest boundary"), ("protocol", "Connection", "UDP", "TCP")],
+}
 TITLE = "Lighthouse Headset Emulator"
 
 
@@ -134,30 +146,57 @@ class Switch(tk.Frame):
 
 class Choice(tk.Frame):
     """A row of words, one of them chosen."""
+    gap = 4
 
     def __init__(self, parent, scale, options, chosen, changed, width):
         """options: [(value, word)]"""
         super().__init__(parent, bg=parent["bg"])
         self.k, self.width, self.changed, self.chosen = scale, width, changed, chosen
-        self.words = {}
+        self.words, self.off = {}, ()  # off: the values that can't be chosen now
         for value, word in options:
             w = self.words[value] = tk.Label(self, text=word, compound="center", font=letters(10, "Medium"), bg=self["bg"], bd=0, padx=0, pady=0)
-            w.pack(side="left", padx=(0 if len(self.words) == 1 else 4 * scale, 0))
+            w.pack(side="left", padx=(0 if len(self.words) == 1 else self.gap * scale, 0))
             w.bind("<Button-1>", lambda _, v=value: self.pick(v))
         self.paint()
 
     def pick(self, value):
-        if value != self.chosen:
+        if value != self.chosen and value not in self.off:
             self.chosen = value
             self.paint()
             self.changed(value)
 
+    def set(self, chosen, off):
+        if (chosen, off) != (self.chosen, self.off):
+            self.chosen, self.off = chosen, off
+            self.paint()
+
     def paint(self):
         w, h = self.width * self.k, 28 * self.k
         for value, label in self.words.items():
+            on, off = value == self.chosen, value in self.off
+            label.configure(image=picture(w, h, self["bg"], ((rounded, 0, 0, w, h, 8 * self.k), BLUE if on else "#20232b" if off else GREY)),
+                            fg=TEXT if on else "#5b6170" if off else "#c9ced8", cursor="arrow" if on or off else "hand2")
+
+
+class Tabs(Choice):
+    """The same as names of pages: a line runs under all of them, a thicker blue one under the open page's."""
+    gap = 0
+
+    def __init__(self, *arguments):
+        super().__init__(*arguments)
+        for label in self.words.values():
+            label.configure(font=letters(11, "SemiBold"), activebackground=self["bg"], activeforeground=TEXT)
+            label.bind("<Enter>", lambda _, w=label: w.configure(state="active"))
+            label.bind("<Leave>", lambda _, w=label: w.configure(state="normal"))
+
+    def paint(self):
+        k = self.k
+        w, h = round(self.width * k), round(38 * k)
+        under = ((rounded, 0, h - 1, w, 1, 0), LINE)
+        for value, label in self.words.items():
             on = value == self.chosen
-            label.configure(image=picture(w, h, self["bg"], ((rounded, 0, 0, w, h, 8 * self.k), BLUE if on else GREY)),
-                            fg=TEXT if on else "#c9ced8", cursor="arrow" if on else "hand2")
+            label.configure(image=picture(w, h, self["bg"], under, *([((rounded, 0, h - 3 * k, w, 3 * k, 1.5 * k), BLUE)] if on else [])),
+                            fg=TEXT if on else DIM, cursor="arrow" if on else "hand2")
 
 
 class Slider(tk.Frame):
@@ -234,21 +273,27 @@ class Settings(tk.Toplevel):
         self.title("Settings")
         self.configure(bg=BACK, padx=20 * k, pady=18 * k)
         self.resizable(False, False)
-        self.card, self.rows = tk.Frame(self, bg=CARD, padx=16 * k, pady=6 * k), {}
-        self.card.pack(fill="x")
-        for key, name, words in (("resolution", "Resolution", [(n, n) for n in session.RESOLUTIONS]), ("fps", "Frame rate", [(72, "72 Hz"), (90, "90 Hz")]),
-                                 ("codec", "Codec", [("H264", "H.264"), ("Hevc", "HEVC")])):
-            row = self.line()
-            tk.Label(row, text=name, font=letters(12, "Medium"), bg=CARD, fg=TEXT).pack(side="left")
-            self.rows[key] = Choice(row, k, words, now[key], lambda v, key=key: self.choose(key, v), 62)
-            self.rows[key].pack(side="right")
-        row = self.line()
-        tk.Label(row, text="Bitrate, Mbit/s", font=letters(12, "Medium"), bg=CARD, fg=TEXT).pack(side="left")
-        self.rows["bitrate"] = Slider(row, k, now["bitrate"], session.CHOICES["bitrate"], lambda v: self.choose("bitrate", v), 192)
-        self.rows["bitrate"].pack(side="right")
-        for key, name in (("sharpen", "Sharpening"), ("microphone", "Microphone"), ("mute_pc", "Mute PC speakers"), ("pause_boundary", "Pause Quest boundary")):
-            self.rows[key] = Switch(self.line(), k, name, now[key], lambda on, key=key: self.choose(key, on))
-            self.rows[key].pack(fill="both", expand=True)
+        self.tabs = Tabs(self, k, [(name, name) for name in PAGES], next(iter(PAGES)), self.turn, WIDTH / len(PAGES))
+        self.tabs.pack(pady=(0, 12 * k))
+        high = max(map(len, PAGES.values()))  # the same for every page, so that nothing jumps
+        self.card, self.pages, self.rows = tk.Frame(self, bg=CARD, width=WIDTH * k, height=(45 * high + 12) * k), {}, {}
+        self.card.pack_propagate(False)
+        self.card.pack()
+        for page, rows in PAGES.items():
+            self.pages[page] = tk.Frame(self.card, bg=CARD, padx=16 * k, pady=6 * k)
+            for key, name, *words in rows:
+                row, changed = self.line(self.pages[page]), lambda v, key=key: self.choose(key, v)
+                if not words and key not in session.CHOICES:
+                    self.rows[key] = Switch(row, k, name, now[key], changed)
+                    self.rows[key].pack(fill="both", expand=True)
+                    continue
+                tk.Label(row, text=name, font=letters(12, "Medium"), bg=CARD, fg=TEXT).pack(side="left")
+                if words:
+                    self.rows[key] = Choice(row, k, list(zip(session.CHOICES[key], words)), now[key], changed, 62 if len(words) > 3 else 70)
+                else:
+                    self.rows[key] = Slider(row, k, now[key], session.CHOICES[key], changed, 192)
+                self.rows[key].pack(side="right")
+        self.turn(self.tabs.chosen)
         self.note = tk.Label(self, text="", font=letters(11), bg=BACK, fg=DIM)
         Button(self, k, "Done", self.close, WIDTH, 44, BLUE, 13, bold=True).pack(side="bottom", pady=(14 * k, 0))
         self.choose()
@@ -267,15 +312,36 @@ class Settings(tk.Toplevel):
         self.focus_set()
 
     def close(self):
-        self.rows["bitrate"].typed()
+        self.typed()
+        self.owner.popup = None
         self.owner.attributes("-disabled", False)  # first, or Windows brings another program to the front
         self.destroy()
         self.owner.focus_force()
 
-    def line(self):
-        if self.rows:
-            tk.Frame(self.card, bg=LINE, height=1).pack(fill="x")
-        row = tk.Frame(self.card, bg=CARD, height=44 * self.k, width=(WIDTH - 32) * self.k)
+    def follow(self):
+        """What depends on the Quest that is connected."""
+        self.rows["codec"].set(self.session.codec(), () if self.session.av1() else ("AV1",))
+        self.rows["ten_bit"].enable(self.session.codec() == "Hevc")
+
+    def typed(self):
+        """Whatever stands in a box counts, also without Enter."""
+        for row in self.rows.values():
+            if isinstance(row, Slider):
+                row.typed()
+
+    def turn(self, page):
+        self.typed()
+        self.focus_set()
+        for name, frame in self.pages.items():
+            if name == page:
+                frame.pack(fill="x")
+            else:
+                frame.pack_forget()
+
+    def line(self, page):
+        if page.winfo_children():
+            tk.Frame(page, bg=LINE, height=1).pack(fill="x")
+        row = tk.Frame(page, bg=CARD, height=44 * self.k, width=(WIDTH - 32) * self.k)
         row.pack_propagate(False)
         row.pack(fill="x")
         return row
@@ -288,6 +354,7 @@ class Settings(tk.Toplevel):
         if key:
             self.session.set(**{key: value})
             self.owner.changed = self.owner.on
+        self.follow()
         if self.owner.changed and not self.note.winfo_manager():
             self.note.config(text="Applies at the next start")
             self.note.pack(anchor="w", pady=(10 * self.k, 0))
@@ -328,9 +395,10 @@ class Window(tk.Tk):
         self.after(50, self.tick)
 
     changed = False  # a setting, while SteamVR was running
+    popup = None
 
     def open_settings(self):
-        Settings(self)
+        self.popup = Settings(self)
 
     # ------------------------------------------------ what it shows
 
@@ -376,6 +444,8 @@ class Window(tk.Tk):
             self.on, checks = self.news.get()
             self.checked = True
             self.blocked = any(s == BAD for _, s, _, _ in checks)
+        if self.popup:
+            self.popup.follow()
         busy, learning = self.session.busy, self.session.learning
         if learning:
             now = ("learn", learning[0], round(learning[1], 2))

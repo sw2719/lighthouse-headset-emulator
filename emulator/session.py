@@ -30,9 +30,17 @@ DATA = steamvr.DATA
 SETTINGS = os.path.join(DATA, "emulator.json")
 # Named like Virtual Desktop's, and about as large (pixels across, for each eye).
 RESOLUTIONS = {"Low": 1728, "Medium": 2016, "High": 2496, "Ultra": 2688}
-CHOICES = {"resolution": list(RESOLUTIONS), "fps": [72, 90], "codec": ["H264", "Hevc"], "bitrate": range(10, 501)}  # Mbit/s
+COLORS = ("brightness", "contrast", "saturation", "gamma")  # %, 100 leaves the picture as it is
+# bitrate: Mbit/s; buffers: ms
+CHOICES = {"resolution": list(RESOLUTIONS), "fps": [72, 90], "codec": ["H264", "Hevc", "AV1"], "bitrate": range(10, 501),
+           "sharp_area": list(alvr.SHARP_AREAS), "preset": list(alvr.NVENC_PRESETS), "multi_pass": ["Disabled", "QuarterResolution", "FullResolution"],
+           "quantization": ["Disabled", "Spatial", "Temporal"], "brightness": range(50, 151), "contrast": range(50, 151), "saturation": range(0, 201),
+           "gamma": range(50, 201), "sound_buffer": range(20, 201), "mic_buffer": range(20, 201), "protocol": ["Udp", "Tcp"]}
 DEFAULTS = {"quest": "", "resolution": "Ultra", "fps": 90, "codec": "H264", "bitrate": 150, "sharpen": True, "microphone": False,
-            "mute_pc": False, "pause_boundary": True}
+            "mute_pc": False, "pause_boundary": True, "sharp_area": "Medium", "preset": "Speed", "multi_pass": "QuarterResolution",
+            "quantization": "Spatial", "ten_bit": False, **dict.fromkeys(COLORS, 100), "sound": True, "sound_buffer": 50, "mic_buffer": 50,
+            "protocol": "Udp"}
+AV1_QUESTS = ("eureka", "panther")  # Quest 3 and 3S, by the names ALVR knows them by too; the others can't decode it
 QUEST_PORT = 28443  # where the patched ALVR sends the Quest's own position, for learn()
 OK, WARN, BAD, WAIT = "ok", "warn", "bad", "wait"
 ROOM_SETUP = os.path.join("tools", "steamvr_room_setup", "win64", "steamvr_room_setup.exe")
@@ -67,13 +75,14 @@ def steam_records():
 
 
 def quests(listing):
-    """[(serial, state)] of the Quests in `adb devices -l`, those on the network first. Ones that haven't allowed this
-    PC yet don't say what they are."""
+    """[(serial, state, device)] of the Quests in `adb devices -l`, those on the network first. Ones that haven't allowed
+    this PC yet don't say what they are. device: "seacliff" for a Quest Pro, see AV1_QUESTS."""
     found = []
     for line in listing.splitlines()[1:]:
         m = re.match(r"(\S+)\s+(device|unauthorized|offline)\b(.*)", line)
         if m and (m[2] != "device" or "model:quest" in m[3].lower()):
-            found.append((m[1], m[2]))
+            device = re.search(r"\bdevice:(\S+)", m[3])
+            found.append((m[1], m[2], device[1] if device else ""))
     return sorted(found, key=lambda x: (x[1] != "device", ":" not in x[0]))
 
 
@@ -150,6 +159,7 @@ class Session:
         out = sys.stdout  # print would come back here while an action runs, see do()
         say = say or (lambda line: out and out.write(line + "\n") and out.flush())
         self._say, self.busy, self.error = say, None, None
+        self.device = ""  # which Quest is connected, see quests()
         self.learning, self.cancel = None, threading.Event()  # ("wait", seconds left) or ("tilt", part done)
         self.settings = dict(DEFAULTS)
         with contextlib.suppress(OSError, ValueError), open(SETTINGS, encoding="utf-8") as f:
@@ -165,11 +175,20 @@ class Session:
         with open(SETTINGS, "w", encoding="utf-8") as f:
             json.dump(self.settings, f, indent=1)
 
+    def av1(self):
+        return self.device in AV1_QUESTS
+
+    def codec(self):
+        """The one chosen, or H.264 while the Quest that is connected can't do AV1."""
+        return "H264" if self.settings["codec"] == "AV1" and not self.av1() else self.settings["codec"]
+
     def options(self):
         """The settings as alvr.py wants them."""
         s = self.settings
-        return {"width": RESOLUTIONS[s["resolution"]], "fps": s["fps"], "codec": s["codec"], "mbps": s["bitrate"], "sharpen": s["sharpen"],
-                "microphone": alvr.virtual_microphone() if s["microphone"] else None, "mute_pc": s["mute_pc"]}
+        same = ("fps", "sharpen", "mute_pc", "sharp_area", "preset", "multi_pass", "quantization", "sound", "sound_buffer", "mic_buffer", "protocol")
+        return {**{k: s[k] for k in same}, "width": RESOLUTIONS[s["resolution"]], "codec": self.codec(), "mbps": s["bitrate"], "color": tuple(s[k] / 100 for k in COLORS),
+                "ten_bit": s["ten_bit"] and self.codec() == "Hevc",  # the Quest can't decode H.264 with 10
+                "microphone": alvr.virtual_microphone() if s["microphone"] else None}
 
     def do(self, name, action, done=lambda: None):
         """Runs one thing at a time, away from the window. The tools give up with sys.exit("why")."""
@@ -205,14 +224,15 @@ class Session:
             except FileNotFoundError:
                 raise RuntimeError("adb missing")
         found = listing()
-        if not any(s == "device" for _, s in found) and quest.there(self.settings["quest"]):
+        if not any(s == "device" for _, s, _ in found) and quest.there(self.settings["quest"]):
             with contextlib.suppress(subprocess.TimeoutExpired):
                 subprocess.run(["adb", "connect", self.settings["quest"]], capture_output=True, timeout=5)
             found = listing()
-        ready = [s for s, state in found if state == "device"]
+        ready = [(s, device) for s, state, device in found if state == "device"]
+        self.device = ready[0][1] if ready else ""
         if not ready:
             raise RuntimeError("Allow this PC" if found else "Connect in ADB")
-        serial = ready[0]
+        serial = ready[0][0]
         if ":" not in serial:
             address = subprocess.run(["adb", "-s", serial, "shell", "ip -f inet addr show wlan0"], capture_output=True, text=True).stdout
             ip = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", address)
@@ -445,6 +465,7 @@ class Session:
         except RuntimeError as e:
             out.append(("Quest", BAD, str(e), None))
         except subprocess.TimeoutExpired:
+            self.device = ""
             out = [("Quest", BAD, "Connect in ADB", None)]
         if steam_records():
             out.append(("Steam recording", WARN, "Turn it off", None))

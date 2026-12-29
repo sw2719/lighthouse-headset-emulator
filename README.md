@@ -42,9 +42,12 @@ Quest restarts.
 3. **Clear**, beside Room, forgets the room, and Room Setup opens again.
 4. **Stop** closes SteamVR and puts everything back.
 
-**Settings** apply at the next start. *Ultra, 90 Hz, H.264, 150 Mbit/s* has been tried the most; with HEVC
-a Quest Pro fell behind above 100 Mbit/s. The microphone goes through
-Steam's virtual "Steam Streaming Microphone", which Windows then uses until you press Stop.
+**Settings** apply at the next start. What they start out with has been tried the most (*Ultra, 90 Hz, H.264, 150 Mbit/s*);
+with HEVC a Quest Pro fell behind above 100 Mbit/s. AV1 needs a Quest 3 or 3S, and on the PC a card that can encode it
+(NVIDIA from RTX 40, AMD from RX 7000). *Sharp area* is the part of the picture that isn't shrunk for sending. A larger buffer helps against crackling and adds as much delay. *Two passes* and *Adaptive quality* are for NVIDIA only. The
+microphone goes through Steam's virtual "Steam Streaming Microphone", which Windows then uses until you press Stop.
+
+ALVR's settings for tracking, controllers, recentering and frame buffering aren't there: the emulator needs them as they are.
 
 If something is wrong, `data/emulator.log` and SteamVR's logs in `data/logs` say more. They have serial numbers and your
 network address in them, so look through them before you share them.

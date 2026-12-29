@@ -3,6 +3,7 @@
 ALVR's dashboard is not used: it would register ALVR in the normal SteamVR setup.
 """
 import json
+import math
 import os
 import re
 import time
@@ -25,7 +26,14 @@ QUEST_AHEAD = 55  # ms the Quest predicts its poses by; must stay below the dela
 PHASE = 30
 # width: of the picture sent for each eye, before its edges are shrunk; the Quest Pro's own choice is 2144, and beyond
 # 2900 or so H.264 can't do both eyes. microphone: the PC's virtual microphone to use, see virtual_microphone().
-OPTIONS = {"width": 2688, "fps": 90, "codec": "H264", "mbps": 150, "sharpen": True, "microphone": None, "mute_pc": False}
+# color: brightness, contrast, saturation, gamma; 1 leaves the picture as it is. *_buffer: ms.
+OPTIONS = {"width": 2688, "fps": 90, "codec": "H264", "mbps": 150, "sharpen": True, "microphone": None, "mute_pc": False,
+           "sharp_area": "Medium", "preset": "Speed", "multi_pass": "QuarterResolution", "quantization": "Spatial", "ten_bit": False,
+           "color": (1.0, 1.0, 1.0, 1.0), "sound": True, "sound_buffer": 50, "mic_buffer": 50, "protocol": "Udp"}
+# The part of the picture sent in full, across and down, and how many times the rest is shrunk. Small is ALVR's own choice.
+# Large is as far as H.264 goes at 2688, see sent_width().
+SHARP_AREAS = {"Small": (0.45, 0.4, 4.0, 5.0), "Medium": (0.55, 0.5, 3.0, 3.0), "Large": (0.62, 0.58, 3.0, 3.0)}
+NVENC_PRESETS = {"Speed": "P1", "Balanced": "P3", "Quality": "P5"}  # AMD's have the names themselves; ALVR: beyond P5 too slow
 GRIP_AGAIN = {"left_controller_position_offset": [0.005, 0.005, 0.0], "left_controller_rotation_offset": [15.0, 0.0, 0.0]}
 
 
@@ -45,6 +53,13 @@ def put(tree, path, value):
     if last not in tree:
         raise KeyError(path)
     tree[last] = value
+
+
+def sent_width(width, sharp_area):
+    """Of the video, both eyes side by side (ALVR's FFR.cpp). H.264 can do 4096."""
+    center, _, shrink, _ = SHARP_AREAS[sharp_area]
+    edge = math.ceil((1 - center) * width / (2 * shrink)) * 2 * shrink
+    return 2 * 32 * math.ceil((width - edge + edge / shrink) / 32)
 
 
 def virtual_microphone():
@@ -88,7 +103,11 @@ def configure(**options):
     if o["microphone"]:
         named = {"NameSubstring": o["microphone"], "Index": 0, "variant": "NameSubstring"}
         put(t, "audio.microphone.content.devices", {"Custom": {"sink": named, "source": named}, "variant": "Custom"})
+    put(t, "audio.microphone.content.buffering.average_buffering_ms", o["mic_buffer"])
+    put(t, "audio.game_audio.enabled", o["sound"])
     put(t, "audio.game_audio.content.mute_when_streaming", o["mute_pc"])
+    put(t, "audio.game_audio.content.buffering.average_buffering_ms", o["sound_buffer"])
+    put(t, "connection.stream_protocol.variant", o["protocol"])
     put(t, "video.preferred_codec.variant", o["codec"])  # with HEVC the Quest Pro's decoder falls behind at 150 Mbit/s
     put(t, "video.preferred_fps", float(o["fps"]))
     put(t, "video.bitrate.mode.variant", "ConstantMbps")
@@ -98,8 +117,18 @@ def configure(**options):
         put(t, f"video.{k}.Absolute.width", o["width"])
     put(t, "video.clientside_post_processing.enabled", o["sharpen"])  # the Quest's own sharpening, for text
     put(t, "video.max_buffering_frames", 1.0)  # 2 costs another 5 ms or so of delay
-    # ALVR's own choice keeps only the middle 45 x 40 % sharp and shrinks the rest 4 to 5 times.
-    for k, v in {"center_size_x": 0.55, "center_size_y": 0.5, "edge_ratio_x": 3.0, "edge_ratio_y": 3.0}.items():
+    encoder = "video.encoder_config."
+    put(t, encoder + "quality_preset.variant", o["preset"])
+    put(t, encoder + "nvenc.quality_preset.variant", NVENC_PRESETS[o["preset"]])
+    put(t, encoder + "nvenc.multi_pass.variant", o["multi_pass"])
+    put(t, encoder + "nvenc.adaptive_quantization_mode.variant", o["quantization"])
+    put(t, encoder + "use_10bit", o["ten_bit"])
+    put(t, encoder + "server_overrides_use_10bit", o["ten_bit"])  # the Quest app asks for 8
+    put(t, "video.color_correction.enabled", any(x != 1 for x in o["color"]))
+    brightness, contrast, saturation, gamma = o["color"]
+    for k, v in {"brightness": brightness - 1, "contrast": contrast - 1, "saturation": saturation - 1, "gamma": gamma, "sharpening": 0.0}.items():
+        put(t, "video.color_correction.content." + k, round(v, 2))
+    for k, v in zip(("center_size_x", "center_size_y", "edge_ratio_x", "edge_ratio_y"), SHARP_AREAS[o["sharp_area"]]):
         put(t, "video.foveated_encoding.content." + k, v)
     put(t, "extra.open_setup_wizard" if "open_setup_wizard" in t["extra"] else "open_setup_wizard", False)
     with open(SESSION, "w", encoding="utf-8") as f:

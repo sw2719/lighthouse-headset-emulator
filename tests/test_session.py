@@ -25,9 +25,9 @@ class Questions(unittest.TestCase):
 
     def test_quests(self):
         listing = ("List of devices attached\n1WM10 device usb:1-2 product:seacliff model:Quest_Pro transport_id:3\n"
-                   "R5CT device usb:1-3 model:SM_S908N transport_id:2\n192.168.1.5:5555 device product:seacliff model:Quest_Pro transport_id:1\n"
+                   "R5CT device usb:1-3 model:SM_S908N transport_id:2\n192.168.1.5:5555 device product:seacliff model:Quest_Pro device:seacliff transport_id:1\n"
                    "2G0Y unauthorized usb:1-4 transport_id:4\n\n")
-        self.assertEqual(session.quests(listing), [("192.168.1.5:5555", "device"), ("1WM10", "device"), ("2G0Y", "unauthorized")])
+        self.assertEqual(session.quests(listing), [("192.168.1.5:5555", "device", "seacliff"), ("1WM10", "device", ""), ("2G0Y", "unauthorized", "")])
         self.assertEqual(session.quests("List of devices attached\n\n"), [])
 
     def test_link_speed(self):
@@ -162,10 +162,33 @@ class Running(unittest.TestCase):
             self.assertEqual({**self.s.options(), "microphone": None}, session.alvr.OPTIONS)  # what was tried and found good
             self.assertIsNone(self.s.options()["microphone"])
             self.s.set(microphone=True, codec="Hevc", resolution="Low", bitrate=95)
-            self.assertEqual(self.s.options(), {"width": 1728, "fps": 90, "codec": "Hevc", "mbps": 95, "sharpen": True,
-                                                "microphone": "Steam Streaming Microphone", "mute_pc": False})
+            self.assertEqual(self.s.options(), {**session.alvr.OPTIONS, "width": 1728, "codec": "Hevc", "mbps": 95,
+                                                "microphone": "Steam Streaming Microphone"})
+            self.s.set(ten_bit=True, contrast=120)
+            self.assertEqual((self.s.options()["ten_bit"], self.s.options()["color"]), (True, (1.0, 1.2, 1.0, 1.0)))
+            self.s.set(codec="H264")
+            self.assertFalse(self.s.options()["ten_bit"])
         finally:
             session.alvr.virtual_microphone = old
+
+    def test_av1_only_where_it_can_be_decoded(self):
+        self.s.set(codec="AV1", ten_bit=True)
+        for device, codec in (("", "H264"), ("seacliff", "H264"), ("eureka", "AV1"), ("panther", "AV1")):
+            self.s.device = device
+            self.assertEqual((self.s.options()["codec"], self.s.options()["ten_bit"]), (codec, False))
+        self.assertEqual(self.s.settings["codec"], "AV1")  # still there when the Quest 3 comes back
+
+    def test_which_quest(self):
+        old, listing = session.subprocess.run, ["192.0.2.1:5555 device product:eureka model:Quest_3 device:eureka transport_id:1\n"]
+        session.subprocess.run = lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, "List of devices attached\n" + listing[0], "")
+        try:
+            self.s.find_quest()
+            self.assertTrue(self.s.av1())
+            self.s.settings["quest"], listing[0] = "", ""
+            self.assertRaises(RuntimeError, self.s.find_quest)
+            self.assertFalse(self.s.av1())
+        finally:
+            session.subprocess.run = old
 
     def test_microphone_goes_back(self):
         old, mics = session.default_mic, [["mine", "mine", "calls"]]
@@ -244,6 +267,43 @@ class QuestAsleep(unittest.TestCase):
 
 
 class Picture(unittest.TestCase):
+    def test_h264_can_do_it(self):
+        self.assertEqual(session.alvr.sent_width(2688, "Medium"), 3776)
+        for width in session.RESOLUTIONS.values():
+            for area in session.alvr.SHARP_AREAS:
+                self.assertLessEqual(session.alvr.sent_width(width, area), 4096)
+
+    def test_every_setting_arrives(self):
+        """In a file like ALVR's, where a wrong name is an error."""
+        a = session.alvr
+        if not os.path.exists(a.SESSION):
+            self.skipTest("ALVR hasn't run here yet")
+        with tempfile.TemporaryDirectory() as d:
+            old = a.SESSION, a.OVERRIDE
+            with open(a.SESSION, encoding="utf-8") as f:
+                before = json.load(f)
+            a.SESSION, a.OVERRIDE = os.path.join(d, "s.json"), os.path.join(d, "o.txt")
+            try:
+                with open(a.SESSION, "w", encoding="utf-8") as f:
+                    json.dump(before, f)
+                a.configure(preset="Quality", multi_pass="Disabled", quantization="Temporal", ten_bit=True, color=(0.9, 1.2, 1.0, 1.1), sound=False,
+                            sound_buffer=70, mic_buffer=100, protocol="Tcp", sharp_area="Large")
+                t = a.session()["session_settings"]
+                video, encoder, audio = t["video"], t["video"]["encoder_config"], t["audio"]
+                self.assertEqual((encoder["quality_preset"]["variant"], encoder["nvenc"]["quality_preset"]["variant"]), ("Quality", "P5"))
+                self.assertEqual((encoder["nvenc"]["multi_pass"]["variant"], encoder["nvenc"]["adaptive_quantization_mode"]["variant"]), ("Disabled", "Temporal"))
+                self.assertTrue(encoder["use_10bit"] and encoder["server_overrides_use_10bit"])
+                color = video["color_correction"]
+                self.assertEqual([color["enabled"], *(color["content"][k] for k in (*session.COLORS, "sharpening"))], [True, -0.1, 0.2, 0.0, 1.1, 0.0])
+                self.assertEqual(video["foveated_encoding"]["content"]["center_size_x"], 0.62)
+                self.assertFalse(audio["game_audio"]["enabled"])
+                self.assertEqual([audio[k]["content"]["buffering"]["average_buffering_ms"] for k in ("game_audio", "microphone")], [70, 100])
+                self.assertEqual(t["connection"]["stream_protocol"]["variant"], "Tcp")
+                a.configure()
+                self.assertFalse(a.session()["session_settings"]["video"]["color_correction"]["enabled"])
+            finally:
+                a.SESSION, a.OVERRIDE = old
+
     def test_everything_the_patch_needs(self):
         """A new user's file must have what was tuned, not only the old one's."""
         with tempfile.TemporaryDirectory() as d:
