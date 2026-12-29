@@ -161,8 +161,8 @@ class Running(unittest.TestCase):
         try:
             self.assertEqual({**self.s.options(), "microphone": None}, session.alvr.OPTIONS)  # what was tried and found good
             self.assertIsNone(self.s.options()["microphone"])
-            self.s.set(microphone=True, codec="Hevc", resolution="Low")
-            self.assertEqual(self.s.options(), {"width": 1728, "fps": 90, "codec": "Hevc", "mbps": 100, "sharpen": True,
+            self.s.set(microphone=True, codec="Hevc", resolution="Low", bitrate=95)
+            self.assertEqual(self.s.options(), {"width": 1728, "fps": 90, "codec": "Hevc", "mbps": 95, "sharpen": True,
                                                 "microphone": "Steam Streaming Microphone", "mute_pc": False})
         finally:
             session.alvr.virtual_microphone = old
@@ -191,9 +191,9 @@ class Running(unittest.TestCase):
 
     def test_nonsense_in_the_file(self):
         with open(session.SETTINGS, "w") as f:
-            f.write('{"resolution": "Huge", "fps": 72, "touch_pro": true}')
+            f.write('{"resolution": "Huge", "fps": 72, "bitrate": 9000, "touch_pro": true}')
         s = session.Session().settings
-        self.assertEqual((s["resolution"], s["fps"]), ("Ultra", 72))
+        self.assertEqual((s["resolution"], s["fps"], s["bitrate"]), ("Ultra", 72, 150))
         self.assertNotIn("touch_pro", s)
 
     def test_clear_room(self):

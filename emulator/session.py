@@ -30,8 +30,7 @@ DATA = steamvr.DATA
 SETTINGS = os.path.join(DATA, "emulator.json")
 # Named like Virtual Desktop's, and about as large (pixels across, for each eye).
 RESOLUTIONS = {"Low": 1728, "Medium": 2016, "High": 2496, "Ultra": 2688}
-CHOICES = {"resolution": list(RESOLUTIONS), "fps": [72, 90], "codec": ["H264", "Hevc"], "bitrate": [50, 100, 150, 200]}
-HEVC_MOST = 100  # Mbit/s; above it the Quest Pro takes longer and longer to decode
+CHOICES = {"resolution": list(RESOLUTIONS), "fps": [72, 90], "codec": ["H264", "Hevc"], "bitrate": range(10, 501)}  # Mbit/s
 DEFAULTS = {"quest": "", "resolution": "Ultra", "fps": 90, "codec": "H264", "bitrate": 150, "sharpen": True, "microphone": False,
             "mute_pc": False, "pause_boundary": True}
 QUEST_PORT = 28443  # where the patched ALVR sends the Quest's own position, for learn()
@@ -163,8 +162,6 @@ class Session:
 
     def set(self, **changes):
         self.settings.update(changes)
-        if self.settings["codec"] == "Hevc":
-            self.settings["bitrate"] = min(self.settings["bitrate"], HEVC_MOST)
         with open(SETTINGS, "w", encoding="utf-8") as f:
             json.dump(self.settings, f, indent=1)
 

@@ -42,7 +42,8 @@ Quest restarts.
 3. **Clear**, beside Room, forgets the room, and Room Setup opens again.
 4. **Stop** closes SteamVR and puts everything back.
 
-**Settings** apply at the next start. *Ultra, 90 Hz, H.264, 150 Mbit/s* has been tried the most. The microphone goes through
+**Settings** apply at the next start. *Ultra, 90 Hz, H.264, 150 Mbit/s* has been tried the most; with HEVC
+a Quest Pro fell behind above 100 Mbit/s. The microphone goes through
 Steam's virtual "Steam Streaming Microphone", which Windows then uses until you press Stop.
 
 If something is wrong, `data/emulator.log` and SteamVR's logs in `data/logs` say more. They have serial numbers and your

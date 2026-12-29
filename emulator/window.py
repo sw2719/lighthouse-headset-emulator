@@ -138,7 +138,7 @@ class Choice(tk.Frame):
     def __init__(self, parent, scale, options, chosen, changed, width):
         """options: [(value, word)]"""
         super().__init__(parent, bg=parent["bg"])
-        self.k, self.width, self.changed, self.chosen, self.allowed = scale, width, changed, chosen, {v for v, _ in options}
+        self.k, self.width, self.changed, self.chosen = scale, width, changed, chosen
         self.words = {}
         for value, word in options:
             w = self.words[value] = tk.Label(self, text=word, compound="center", font=letters(10, "Medium"), bg=self["bg"], bd=0, padx=0, pady=0)
@@ -147,21 +147,74 @@ class Choice(tk.Frame):
         self.paint()
 
     def pick(self, value):
-        if value in self.allowed and value != self.chosen:
+        if value != self.chosen:
             self.chosen = value
             self.paint()
             self.changed(value)
 
-    def set(self, chosen, allowed):
-        self.chosen, self.allowed = chosen, set(allowed)
-        self.paint()
-
     def paint(self):
         w, h = self.width * self.k, 28 * self.k
         for value, label in self.words.items():
-            on, can = value == self.chosen, value in self.allowed
+            on = value == self.chosen
             label.configure(image=picture(w, h, self["bg"], ((rounded, 0, 0, w, h, 8 * self.k), BLUE if on else GREY)),
-                            fg=TEXT if on else "#c9ced8" if can else "#555b68", cursor="hand2" if can and not on else "arrow")
+                            fg=TEXT if on else "#c9ced8", cursor="arrow" if on else "hand2")
+
+
+class Slider(tk.Frame):
+    """A number: dragged in steps of ten, or typed exactly."""
+
+    def __init__(self, parent, scale, value, allowed, changed, width):
+        """allowed: a range"""
+        super().__init__(parent, bg=parent["bg"])
+        self.k, self.value, self.allowed, self.changed, self.wide = scale, value, allowed, changed, width * scale
+        k, self.saved = scale, value
+        self.track = tk.Label(self, bg=self["bg"], bd=0, cursor="hand2")
+        self.track.pack(side="left", padx=(0, 12 * k))
+        self.track.bind("<Button-1>", self.drag)
+        self.track.bind("<B1-Motion>", self.drag)
+        self.track.bind("<ButtonRelease-1>", lambda _: self.save())
+        box = tk.Label(self, bg=self["bg"], bd=0, image=picture(56 * k, 28 * k, self["bg"], ((rounded, 0, 0, 56 * k, 28 * k, 8 * k), GREY)))
+        box.pack(side="left")
+        self.text = tk.StringVar(value=str(value))
+        self.entry = tk.Entry(box, textvariable=self.text, font=letters(11, "Medium"), justify="center", bd=0, highlightthickness=0, bg=GREY, fg=TEXT,
+                              insertbackground=TEXT, selectbackground=BLUE, width=4, validate="key",
+                              validatecommand=(self.register(lambda t: t == "" or t.isascii() and t.isdigit() and len(t) <= 3), "%P"))
+        self.entry.place(relx=0.5, rely=0.5, anchor="center", width=42 * k, height=22 * k)
+        self.entry.bind("<KeyRelease>", lambda _: self.typing())
+        self.entry.bind("<Return>", lambda _: self.typed())
+        self.entry.bind("<FocusOut>", lambda _: self.typed())
+        self.paint()
+
+    def drag(self, event):
+        low, high = self.allowed[0], self.allowed[-1]
+        part = min(1, max(0, (event.x - 9 * self.k) / (self.wide - 18 * self.k)))
+        self.show(min(high, max(low, 10 * round((low + part * (high - low)) / 10))))
+
+    def typed(self):
+        """Takes over what stands in the box; also when the window closes with the cursor still in it."""
+        self.show(min(self.allowed[-1], max(self.allowed[0], int(self.text.get() or self.saved))))
+        self.save()
+
+    def typing(self):
+        if self.text.get() and int(self.text.get()) in self.allowed:  # the knob comes along
+            self.value = int(self.text.get())
+            self.paint()
+
+    def save(self):
+        if self.value != self.saved:
+            self.saved = self.value
+            self.changed(self.value)
+
+    def show(self, value):
+        self.value = value
+        self.text.set(str(value))
+        self.paint()
+
+    def paint(self):
+        k, w, h = self.k, self.wide, 22 * self.k
+        x = 9 * k + (w - 18 * k) * (self.value - self.allowed[0]) / (self.allowed[-1] - self.allowed[0])
+        self.track.configure(image=picture(w, h, self["bg"], ((rounded, 0, 9 * k, w, 4 * k, 2 * k), "#454b59"), ((rounded, 0, 9 * k, x, 4 * k, 2 * k), BLUE),
+                                           ((circle, round(x, 1), 11 * k, 8 * k), "#ffffff")))
 
 
 def dark_title(window):
@@ -184,11 +237,15 @@ class Settings(tk.Toplevel):
         self.card, self.rows = tk.Frame(self, bg=CARD, padx=16 * k, pady=6 * k), {}
         self.card.pack(fill="x")
         for key, name, words in (("resolution", "Resolution", [(n, n) for n in session.RESOLUTIONS]), ("fps", "Frame rate", [(72, "72 Hz"), (90, "90 Hz")]),
-                                 ("codec", "Codec", [("H264", "H.264"), ("Hevc", "HEVC")]), ("bitrate", "Bitrate, Mbit/s", [(n, str(n)) for n in session.CHOICES["bitrate"]])):
+                                 ("codec", "Codec", [("H264", "H.264"), ("Hevc", "HEVC")])):
             row = self.line()
             tk.Label(row, text=name, font=letters(12, "Medium"), bg=CARD, fg=TEXT).pack(side="left")
             self.rows[key] = Choice(row, k, words, now[key], lambda v, key=key: self.choose(key, v), 62)
             self.rows[key].pack(side="right")
+        row = self.line()
+        tk.Label(row, text="Bitrate, Mbit/s", font=letters(12, "Medium"), bg=CARD, fg=TEXT).pack(side="left")
+        self.rows["bitrate"] = Slider(row, k, now["bitrate"], session.CHOICES["bitrate"], lambda v: self.choose("bitrate", v), 192)
+        self.rows["bitrate"].pack(side="right")
         for key, name in (("sharpen", "Sharpening"), ("microphone", "Microphone"), ("mute_pc", "Mute PC speakers"), ("pause_boundary", "Pause Quest boundary")):
             self.rows[key] = Switch(self.line(), k, name, now[key], lambda on, key=key: self.choose(key, on))
             self.rows[key].pack(fill="both", expand=True)
@@ -210,6 +267,7 @@ class Settings(tk.Toplevel):
         self.focus_set()
 
     def close(self):
+        self.rows["bitrate"].typed()
         self.owner.attributes("-disabled", False)  # first, or Windows brings another program to the front
         self.destroy()
         self.owner.focus_force()
@@ -233,8 +291,6 @@ class Settings(tk.Toplevel):
         if self.owner.changed and not self.note.winfo_manager():
             self.note.config(text="Applies at the next start")
             self.note.pack(anchor="w", pady=(10 * self.k, 0))
-        most = session.HEVC_MOST if self.session.settings["codec"] == "Hevc" else 999
-        self.rows["bitrate"].set(self.session.settings["bitrate"], [b for b in session.CHOICES["bitrate"] if b <= most])
 
 
 class Window(tk.Tk):
