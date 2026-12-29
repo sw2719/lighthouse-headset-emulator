@@ -1,26 +1,30 @@
 # Lighthouse Headset Emulator
 
-Wear a Quest as if it were a Lighthouse headset, to find out how living with one would be before buying it.
+Turn your Quest into a not really native SteamVR headset, with a headset tracker and ALVR's streaming!
 
-SteamVR sees a headset tracked by your base stations: a tracker fixed to the Quest gives its position, and the Quest is
-only the display. So you get SteamVR's Room Setup and its boundary, one space with your Index or VIVE controllers and
-trackers, and tracking that works in the dark. What it can't show you is a real headset's picture, comfort or low delay:
-the video comes over Wi-Fi, about 55 to 70 ms late.
+Note that this project is impractical in any way, and you should use a normal streamer and tools such as Space Calibrator, Space Override or LHSync
+for playing games and calibrating play spaces.
+This is only for trying/testing out the native SteamVR experience such as room setup and chaperone, with a Quest headset.
 
-Unofficial: not made or supported by Valve, Meta or ALVR.
+Since it uses native SteamVR tracking, the roomscale size limit of 2m x 1.5m applies as well. I haven't checked if third party tools that alter chaperone work with this.
 
 > **Mind the walls.** With *Pause Quest boundary* on, the Quest doesn't warn you, only SteamVR's boundary does, and that
 > relies on the tracker. If the view freezes or jumps, stand still.
 
+> AI Disclaimer: This project has been developed with Claude code.
+
 ## What you need
 
-- A Quest in developer mode, on the same network as the PC, best on 5 or 6 GHz with the PC on a cable
-- Base stations and a tracker, fixed firmly to the Quest where they can see it
-- Windows, SteamVR, an NVIDIA or AMD graphics card
+- A Quest with developer mode enabled (ADB enabled), on the same network as the PC
+  - Wireless ADB is recommended since streaming uses Wi-Fi anyway, but USB works too.
+- SteamVR Base Stations
+- A SteamVR tracker, mounted firmly on the headset.
+- NVIDIA or AMD graphics card
+- SteamVR on Windows
 - [Python](https://python.org) 3.11 or newer and Android's [platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb`), both on the PATH
 - For building: git, CMake, Visual Studio 2022 with C++, [Rust](https://rustup.rs), and LLVM or an Android NDK
 
-Tried with a Quest Pro, a VIVE Tracker 3.0 and an NVIDIA card. Other combinations may well need work.
+Tested with a Quest Pro, a VIVE Tracker 3.0 and an NVIDIA card.
 
 ## Setting it up
 
@@ -42,25 +46,18 @@ Quest restarts.
 3. **Clear**, beside Room, forgets the room, and Room Setup opens again.
 4. **Stop** closes SteamVR and puts everything back.
 
-**Settings** apply at the next start. What they start out with has been tried the most (*Ultra, 90 Hz, H.264, 150 Mbit/s*);
-with HEVC a Quest Pro fell behind above 100 Mbit/s. AV1 needs a Quest 3 or 3S, and on the PC a card that can encode it
-(NVIDIA from RTX 40, AMD from RX 7000). *Sharp area* is the part of the picture that isn't shrunk for sending. A larger buffer helps against crackling and adds as much delay. *Two passes* and *Adaptive quality* are for NVIDIA only. The
-microphone goes through Steam's virtual "Steam Streaming Microphone", which Windows then uses until you press Stop.
+If something is wrong, `data/emulator.log` and SteamVR's logs in `data/logs` might be helpful.
+They have serial numbers and your network address in them, so look through them before you share them.
 
-ALVR's settings for tracking, controllers, recentering and frame buffering aren't there: the emulator needs them as they are.
-
-If something is wrong, `data/emulator.log` and SteamVR's logs in `data/logs` say more. They have serial numbers and your
-network address in them, so look through them before you share them.
-
-## How it is put together
+## Project structure
 
 | | |
 |---|---|
-| `emulator/window.py` | the window |
+| `emulator/window.py` | the GUI |
 | `emulator/session.py` | everything it does and shows |
-| `emulator/steamvr.py`, `quest.py`, `alvr.py` | SteamVR on a profile of its own, the Quest through adb, ALVR's settings |
-| `emulator/motion.py` | working out how the tracker sits on the Quest |
-| `native/` | the small program that asks SteamVR things |
-| `alvr-patch/` | what is changed in ALVR, and why |
+| `emulator/steamvr.py`, `quest.py`, `alvr.py` | SteamVR profile, Quest adb, ALVR settings |
+| `emulator/motion.py` | Headset-Tracker calibration |
+| `native/` | SteamVR helper |
+| `alvr-patch/` | ALVR modifications |
 
 Tests: `python -m unittest discover tests`; `python build.py helper` runs the native ones.
