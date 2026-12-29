@@ -16,21 +16,23 @@ Since it uses native SteamVR tracking, the roomscale size limit of 2m x 1.5m app
 ## What you need
 
 - A Quest with developer mode enabled (ADB enabled), on the same network as the PC
-  - Wireless ADB is recommended since streaming uses Wi-Fi anyway, but USB works too.
 - SteamVR Base Stations
 - A SteamVR tracker, mounted firmly on the headset.
+- SteamVR controllers
 - NVIDIA or AMD graphics card
 - SteamVR on Windows
 - [Python](https://python.org) 3.11 or newer and Android's [platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb`), both on the PATH
 - For building: git, CMake, Visual Studio 2022 with C++, [Rust](https://rustup.rs), and LLVM or an Android NDK
 
-Tested with a Quest Pro, a VIVE Tracker 3.0 and an NVIDIA card.
+Tested setup: 
+Quest Pro, Valve Index controllers, a VIVE Tracker 3.0 on the headset and a GeForce RTX 5080.
 
-## Setting it up
+## Setting it up and running
 
 ```
 pip install -r requirements.txt
 python build.py
+python lh_headset_emulator.pyw
 ```
 
 This downloads about 100 MB from ALVR's release and its source, and builds for a few minutes. Then connect the Quest by
@@ -39,11 +41,10 @@ Quest restarts.
 
 ## Using it
 
-1. **Start.** Close your normal SteamVR first; its setup isn't touched. The first time there is no room, like with any new
-   headset, so SteamVR opens **Room Setup**.
-2. **Learn**, beside Tracker, before you wear it, and again whenever the tracker was moved: pick up the Quest and rotate it
+1. Press Start. The first time there is no room, like with any new SteamVR headset, so SteamVR opens **Room Setup**.
+2. Press Learn beside Tracker, before you wear it, and again whenever the tracker was moved. After pressing, pick up the Quest and rotate it
    slowly in all directions until the bar is full.
-3. **Clear**, beside Room, forgets the room, and Room Setup opens again.
+3. Go through Room Setup, and you will go through SteamVR Tutorial afterward.
 4. **Stop** closes SteamVR and puts everything back.
 
 If something is wrong, `data/emulator.log` and SteamVR's logs in `data/logs` might be helpful.
