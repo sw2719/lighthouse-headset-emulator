@@ -105,7 +105,7 @@ def shortcut():
     name = os.path.join(ROOT, "Lighthouse Headset Emulator")
     quote = lambda s: "'" + s.replace("'", "''") + "'"
     run("powershell", "-NoProfile", "-Command", f"$s = (New-Object -ComObject WScript.Shell).CreateShortcut({quote(name + '.lnk')}); "
-        f"$s.TargetPath = {quote(pythonw)}; $s.Arguments = {quote(chr(34) + name + '.pyw' + chr(34))}; $s.WorkingDirectory = {quote(ROOT)}; $s.Save()")
+        f"$s.TargetPath = {quote(pythonw)}; $s.Arguments = {quote(chr(34) + os.path.join(ROOT, 'lh_headset_emulator.pyw') + chr(34))}; $s.WorkingDirectory = {quote(ROOT)}; $s.Save()")
 
 
 def main():
