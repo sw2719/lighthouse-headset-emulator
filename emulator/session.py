@@ -186,6 +186,8 @@ class Session:
                     action()
             except SystemExit as e:
                 self.error = str(e.code) if e.code not in (None, 0) else None
+            except subprocess.TimeoutExpired:
+                self.error = "The Quest doesn't answer"
             except Exception as e:  # the window has to survive it
                 self.error = f"{type(e).__name__}: {e}"
             finally:
@@ -206,12 +208,13 @@ class Session:
             except FileNotFoundError:
                 raise RuntimeError("adb missing")
         found = listing()
-        if not any(s == "device" for _, s in found) and self.settings["quest"]:
-            subprocess.run(["adb", "connect", self.settings["quest"]], capture_output=True, timeout=15)
+        if not any(s == "device" for _, s in found) and quest.there(self.settings["quest"]):
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                subprocess.run(["adb", "connect", self.settings["quest"]], capture_output=True, timeout=5)
             found = listing()
         ready = [s for s, state in found if state == "device"]
         if not ready:
-            raise RuntimeError("Allow this PC" if found else "Not found")
+            raise RuntimeError("Allow this PC" if found else "Connect in ADB")
         serial = ready[0]
         if ":" not in serial:
             address = subprocess.run(["adb", "-s", serial, "shell", "ip -f inet addr show wlan0"], capture_output=True, text=True).stdout
@@ -233,11 +236,12 @@ class Session:
         self.say("the Quest's Wi-Fi is restarting")
         time.sleep(9)
         for _ in range(15):
-            subprocess.run(["adb", "disconnect", self.settings["quest"]], capture_output=True)
-            subprocess.run(["adb", "connect", self.settings["quest"]], capture_output=True, timeout=15)
-            if quest.adb("shell", "echo here", check=False) == "here":
-                self.say("the Quest is back")
-                return
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                subprocess.run(["adb", "disconnect", self.settings["quest"]], capture_output=True, timeout=5)
+                subprocess.run(["adb", "connect", self.settings["quest"]], capture_output=True, timeout=5)
+                if quest.adb("shell", "echo here", check=False, timeout=5) == "here":
+                    self.say("the Quest is back")
+                    return
             time.sleep(2)
         sys.exit("the Quest didn't come back: check its Wi-Fi")
 
@@ -320,7 +324,7 @@ class Session:
     def stop(self):
         steamvr.stop()
         self.give_mic_back()
-        with contextlib.suppress(RuntimeError):
+        with contextlib.suppress(RuntimeError, subprocess.TimeoutExpired):  # asleep already
             self.find_quest()
             quest.adb("shell", "setprop debug.oculus.guardian_pause 0", check=False)  # also if it was switched off meanwhile
             quest.release(alvr.PKG)
@@ -444,7 +448,7 @@ class Session:
         except RuntimeError as e:
             out.append(("Quest", BAD, str(e), None))
         except subprocess.TimeoutExpired:
-            out.append(("Quest", BAD, "No answer", None))
+            out = [("Quest", BAD, "Connect in ADB", None)]
         if steam_records():
             out.append(("Steam recording", WARN, "Turn it off", None))
         if on:
@@ -453,6 +457,10 @@ class Session:
             out.append(("SteamVR", BAD, "Close it first", None))
         out.append(self.saved_room())
         return out
+
+    def at_first(self):
+        """What to show until checks() is through."""
+        return [("Quest", WAIT, "Looking", None), self.saved_room()]
 
     @staticmethod
     def saved_room():

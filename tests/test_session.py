@@ -1,9 +1,11 @@
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 import numpy as np
@@ -215,6 +217,30 @@ class Running(unittest.TestCase):
         self.assertEqual(self.s.pick_tracker([]), "LHR-A")
         self.assertEqual(self.s.pick_tracker(["LHR-B"]), "LHR-B")
         self.assertNotIn("mount", session.alvr.read_override())
+
+
+class QuestAsleep(unittest.TestCase):
+    def test_says_so_soon(self):
+        """adb waits 20 s for a sleeping Quest; the window mustn't."""
+        s, asked = session.Session(), []
+        s.settings["quest"] = "192.0.2.1:5555"  # an address nobody has
+        old = session.subprocess.run, steamvr.built, s.running, session.steam_records
+
+        def run(cmd, **more):
+            asked.append(cmd[:2])
+            return subprocess.CompletedProcess(cmd, 0, "List of devices attached\n\n", "")
+        session.subprocess.run, steamvr.built, s.running, session.steam_records = run, lambda: True, lambda: False, lambda: False
+        try:
+            begin = time.time()
+            got = s.checks()
+            self.assertLess(time.time() - begin, 3)
+            self.assertEqual(got[0], ("Quest", session.BAD, "Connect in ADB", None))
+            self.assertNotIn(["adb", "connect"], asked)
+        finally:
+            session.subprocess.run, steamvr.built, s.running, session.steam_records = old
+
+    def test_nothing_to_knock_at(self):
+        self.assertFalse(session.quest.there(""))
 
 
 class Picture(unittest.TestCase):

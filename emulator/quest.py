@@ -1,14 +1,26 @@
 """The Quest, through adb."""
 import os
+import socket
 import subprocess
 
 DEVICE_DIR = "/data/local/tmp/lighthouse-emulator"
 KEEP_AWAKE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keep_awake.sh")
 
 
-def adb(*args, check=True):
+def there(address):
+    """Does anything answer at this ip:port? adb itself waits 20 s for a Quest that is asleep."""
+    host, _, port = address.rpartition(":")
+    try:
+        socket.create_connection((host, int(port)), timeout=1).close()
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def adb(*args, check=True, timeout=15):
+    """What it prints. Raises subprocess.TimeoutExpired when the Quest went to sleep meanwhile."""
     cmd = ["adb"] + (["-s", os.environ["QUEST_SERIAL"]] if os.environ.get("QUEST_SERIAL") else []) + list(args)
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if check and r.returncode:
         raise SystemExit(f"adb {' '.join(args)}: {(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()

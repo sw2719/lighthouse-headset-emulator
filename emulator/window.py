@@ -265,6 +265,8 @@ class Window(tk.Tk):
         self.main = Button(self, k, "Start", self.start_or_stop, WIDTH, 48, BLUE, 14, bold=True)
         self.main.pack(pady=(14 * k, 0))
         self.protocol("WM_DELETE_WINDOW", self.quit_program)
+        self.last, self.checked = self.session.at_first(), False
+        self.show_checks(self.last)
         dark_title(self)
         threading.Thread(target=self.watch, daemon=True).start()
         self.after(50, self.tick)
@@ -316,6 +318,7 @@ class Window(tk.Tk):
         checks = None
         while not self.news.empty():
             self.on, checks = self.news.get()
+            self.checked = True
             self.blocked = any(s == BAD for _, s, _, _ in checks)
         busy, learning = self.session.busy, self.session.learning
         if learning:
@@ -330,7 +333,7 @@ class Window(tk.Tk):
                 self.shown = ("checks", *self.last)
         if not self.on:
             self.changed = False
-        self.head.config(text=busy or ("Running" if self.on else "Not ready" if self.blocked else "Ready"))
+        self.head.config(text=busy or ("Running" if self.on else "Checking" if not self.checked else "Not ready" if self.blocked else "Ready"))
         self.page.set("Settings", GREY, not busy)
         if self.session.error:
             self.note.config(text=self.session.error[:90], fg=COLOR[BAD])
@@ -344,8 +347,6 @@ class Window(tk.Tk):
             self.destroy()
             return
         self.after(100, self.tick)
-
-    last = ()
 
     # ------------------------------------------------ what it does
 

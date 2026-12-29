@@ -179,7 +179,7 @@ def connect():
     """Starts the app on the Quest and lets it in."""
     quest.require_quest()
     if PKG not in quest.adb("shell", "pm", "list", "packages", PKG):
-        quest.adb("install", "-r", "-g", APK)
+        quest.adb("install", "-r", "-g", APK, timeout=180)
     quest.launch(PKG)
     for _ in range(40):
         time.sleep(1)
