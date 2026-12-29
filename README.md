@@ -2,7 +2,7 @@
 
 Turn your Quest into a not really native SteamVR headset, with a headset tracker and ALVR's streaming!
 
-Note that this project is impractical in any way, and you should use a normal streamer and tools such as Space Calibrator, Space Override or LHSync
+Note that this project is not practical in any way, and you should use a normal streamer and tools such as Space Calibrator, Space Override or LHSync
 for playing games and calibrating play spaces.
 This is only for trying/testing out the native SteamVR experience such as room setup and chaperone, with a Quest headset.
 
