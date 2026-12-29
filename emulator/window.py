@@ -302,7 +302,8 @@ class Settings(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.transient(owner)
         dark_title(self)
-        x = owner.winfo_rootx() + (owner.winfo_width() - self.winfo_reqwidth()) // 2
+        # From the outer edge, which geometry() wants, not rootx: Windows has an invisible border around every window.
+        x = owner.winfo_x() + (owner.winfo_width() - self.winfo_reqwidth()) // 2
         y = owner.winfo_rooty() + round(24 * k)
         self.geometry(f"+{max(0, x)}+{max(0, min(y, self.winfo_screenheight() - self.winfo_reqheight() - round(80 * k)))}")
         self.deiconify()
