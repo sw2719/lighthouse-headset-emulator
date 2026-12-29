@@ -1,0 +1,323 @@
+diff --git a/alvr/server_core/src/frame_phase.rs b/alvr/server_core/src/frame_phase.rs
+new file mode 100644
+index 0000000..f2d5469
+--- /dev/null
++++ b/alvr/server_core/src/frame_phase.rs
+@@ -0,0 +1,106 @@
++//! Keeps SteamVR's frames in step with the headset's display. The two clocks drift past each other, so finished frames
++//! wait between nothing and a whole frame. What a frame waits in all, from decoded until shown, says how it is timed;
++//! the server's vsync is moved until that is what was asked for. Off unless the file named by ALVR_TRACKING_OVERRIDE
++//! has a line `phase_ms N` (N: the wait to aim for).
++
++use std::time::{Duration, Instant};
++
++const FRAMES: usize = 24;
++const GAIN: f32 = 0.35;
++const MAX_STEP_S: f32 = 0.0012;
++
++pub struct FramePhase {
++    waits: Vec<f32>,
++    target_s: Option<f32>,
++    next_read: Instant,
++}
++
++impl FramePhase {
++    pub fn new() -> Self {
++        Self {
++            waits: Vec::with_capacity(FRAMES),
++            target_s: None,
++            next_read: Instant::now(),
++        }
++    }
++
++    fn read_target() -> Option<f32> {
++        let text = std::fs::read_to_string(std::env::var("ALVR_TRACKING_OVERRIDE").ok()?).ok()?;
++        parse_target(&text)
++    }
++
++    /// `wait`: from decoded until shown. Returns how much later (or earlier) the server's vsync should be from now on.
++    pub fn report(&mut self, wait: Duration) -> f32 {
++        if Instant::now() >= self.next_read {
++            self.next_read = Instant::now() + Duration::from_secs(1);
++            self.target_s = Self::read_target();
++        }
++        match self.target_s {
++            Some(target) => self.step(wait.as_secs_f32(), target),
++            None => 0.0,
++        }
++    }
++
++    fn step(&mut self, wait_s: f32, target_s: f32) -> f32 {
++        self.waits.push(wait_s);
++        if self.waits.len() < FRAMES {
++            return 0.0;
++        }
++        self.waits.sort_by(f32::total_cmp);
++        let median = self.waits[FRAMES / 2];
++        self.waits.clear();
++        ((median - target_s) * GAIN).clamp(-MAX_STEP_S, MAX_STEP_S)
++    }
++}
++
++fn parse_target(text: &str) -> Option<f32> {
++    let value = text
++        .lines()
++        .find_map(|line| line.strip_prefix("phase_ms "))?
++        .trim()
++        .parse::<f32>()
++        .ok()?;
++    (5.0..=60.0).contains(&value).then_some(value / 1000.0)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The headset looks for a frame once per refresh, `LOOK` before it is shown, and waits up to `PATIENCE` for it.
++    fn wait_of(arrival_s: f64) -> f32 {
++        const LOOK: f64 = 0.0275;
++        const PATIENCE: f64 = 0.0089;
++        const REFRESH: f64 = 1.0 / 90.0;
++        let mut look = (arrival_s / REFRESH).floor() * REFRESH;
++        if arrival_s - look > PATIENCE {
++            look += REFRESH;
++        }
++        (look + LOOK - arrival_s) as f32
++    }
++
++    #[test]
++    fn stays_in_step() {
++        for (start_ms, drift) in [(0.0, 2e-4), (4.0, -2e-4), (9.5, 0.0), (7.0, 5e-4)] {
++            let mut phase = FramePhase::new();
++            let mut vsync = start_ms / 1000.0;
++            let mut worst: f32 = 0.0;
++            for i in 0..90 * 30 {
++                let jitter = ((i * 7919) % 100) as f64 / 100.0 * 0.004 - 0.002;
++                let wait = wait_of(vsync + 1.0 + jitter);
++                vsync += (1.0 + drift) / 90.0 + phase.step(wait, 0.023) as f64;
++                if i > 90 * 8 {
++                    worst = worst.max((wait - 0.023).abs());
++                }
++            }
++            assert!(worst < 0.0035, "start {start_ms} drift {drift}: {worst}");
++        }
++    }
++
++    #[test]
++    fn reads_the_target() {
++        assert_eq!(parse_target("tracker X\nphase_ms 23\n"), Some(0.023));
++        assert_eq!(parse_target("phase_ms 0\n"), None);
++        assert_eq!(parse_target("tracker X\n"), None);
++    }
++}
+diff --git a/alvr/server_core/src/lib.rs b/alvr/server_core/src/lib.rs
+index a102320..6bea04e 100644
+--- a/alvr/server_core/src/lib.rs
++++ b/alvr/server_core/src/lib.rs
+@@ -1,3 +1,4 @@
++mod frame_phase;
+ mod bitrate;
+ mod c_api;
+ mod connection;
+diff --git a/alvr/server_core/src/statistics.rs b/alvr/server_core/src/statistics.rs
+index b67bfaf..e7c6064 100644
+--- a/alvr/server_core/src/statistics.rs
++++ b/alvr/server_core/src/statistics.rs
+@@ -56,6 +56,7 @@ pub struct StatisticsManager {
+     steamvr_pipeline_latency: Duration,
+     motion_to_photon_latency_average: SlidingWindowAverage<Duration>,
+     last_vsync_time: Instant,
++    frame_phase: crate::frame_phase::FramePhase,
+     frame_interval: Duration,
+     last_throughput_directives: BitrateDirectives,
+ }
+@@ -88,6 +89,7 @@ impl StatisticsManager {
+                 max_history_size,
+             ),
+             last_vsync_time: Instant::now(),
++            frame_phase: crate::frame_phase::FramePhase::new(),
+             frame_interval: nominal_server_frame_interval,
+             last_throughput_directives: BitrateDirectives::default(),
+         }
+@@ -187,6 +189,15 @@ impl StatisticsManager {
+         self.motion_to_photon_latency_average
+             .submit_sample(client_stats.total_pipeline_latency);
+ 
++        let later_s = self
++            .frame_phase
++            .report(client_stats.video_decoder_queue + client_stats.rendering + client_stats.vsync_queue);
++        if later_s >= 0.0 {
++            self.last_vsync_time += Duration::from_secs_f32(later_s);
++        } else {
++            self.last_vsync_time -= Duration::from_secs_f32(-later_s);
++        }
++
+         if let Some(frame) = self
+             .history_buffer
+             .iter_mut()
+diff --git a/alvr/server_io/src/openvrpaths.rs b/alvr/server_io/src/openvrpaths.rs
+index f371d82..73321a0 100644
+--- a/alvr/server_io/src/openvrpaths.rs
++++ b/alvr/server_io/src/openvrpaths.rs
+@@ -11,6 +11,11 @@ use std::{
+ };
+ 
+ fn openvr_source_file_path() -> Result<PathBuf> {
++    // As SteamVR itself does: a profile of its own.
++    if let Some(path) = std::env::var_os("VR_PATHREG_OVERRIDE") {
++        return Ok(PathBuf::from(path));
++    }
++
+     let path = if cfg!(windows) {
+         dirs::cache_dir()
+     } else {
+diff --git a/alvr/server_openvr/cpp/alvr_server/ChaperoneUpdater.cpp b/alvr/server_openvr/cpp/alvr_server/ChaperoneUpdater.cpp
+index 3d43fd8..8b6abf9 100644
+--- a/alvr/server_openvr/cpp/alvr_server/ChaperoneUpdater.cpp
++++ b/alvr/server_openvr/cpp/alvr_server/ChaperoneUpdater.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "ALVR-common/packet_types.h"
+ #include "Logger.h"
+ #include "bindings.h"
+@@ -57,6 +58,7 @@ bool IsOpenvrClientReady() { return isOpenvrInit; }
+ 
+ void _SetChaperoneArea(float areaWidth, float areaHeight) {
+     Debug("SetChaperoneArea");
++    if (std::getenv("ALVR_TRACKING_OVERRIDE")) return;  // the room is the Lighthouse one, not the Quest's
+ 
+ #ifndef __APPLE__
+     std::unique_lock<std::mutex> lock(chaperone_mutex);
+diff --git a/alvr/server_openvr/cpp/alvr_server/HMD.cpp b/alvr/server_openvr/cpp/alvr_server/HMD.cpp
+index 608be70..dbea2d4 100644
+--- a/alvr/server_openvr/cpp/alvr_server/HMD.cpp
++++ b/alvr/server_openvr/cpp/alvr_server/HMD.cpp
+@@ -5,6 +5,7 @@
+ #include "Paths.h"
+ #include "PoseHistory.h"
+ #include "Settings.h"
++#include "TrackingOverride.h"
+ #include "Utils.h"
+ #include "ViveTrackerProxy.h"
+ #include "bindings.h"
+@@ -86,6 +87,14 @@ bool Hmd::activate() {
+ 
+     SetOpenvrProps((void*)this, this->device_id);
+ 
++    if (tracking_override::Enabled()) {
++        // A Lighthouse headset, as far as SteamVR and Space Calibrator are concerned.
++        vr_properties->SetStringProperty(this->prop_container, vr::Prop_TrackingSystemName_String, "lighthouse");
++        vr_properties->SetStringProperty(this->prop_container, vr::Prop_ModelNumber_String, "Quest as Lighthouse HMD");
++        const uint64_t universe = tracking_override::Universe();
++        vr_properties->SetUint64Property(this->prop_container, vr::Prop_CurrentUniverseId_Uint64, universe ? universe : 2);
++    }
++
+     vr_properties->SetFloatProperty(
+         this->prop_container,
+         vr::Prop_DisplayFrequency_Float,
+@@ -195,8 +204,22 @@ void Hmd::OnPoseUpdated(uint64_t targetTimestampNs, FfiDeviceMotion motion) {
+     if (this->object_id == vr::k_unTrackedDeviceIndexInvalid) {
+         return;
+     }
++    bool tracked = true;
++    if (tracking_override::Enabled()) {
++        // From here on the motion is the tracker's: the pose history has to hold what SteamVR renders with. The
++        // Quest's own pose for this timestamp stays with the Rust side, which sends it back along with the frame.
++        FfiDeviceMotion head;
++        tracked = tracking_override::Head(targetTimestampNs, motion, &head);
++        motion = head;
++        static uint64_t universe = 0;
++        if (uint64_t u = tracking_override::Universe(); u && u != universe) {
++            universe = u;
++            vr::VRProperties()->SetUint64Property(this->prop_container, vr::Prop_CurrentUniverseId_Uint64, u);
++        }
++    }
++
+     auto pose = vr::DriverPose_t {};
+-    pose.poseIsValid = true;
++    pose.poseIsValid = tracked;
+     pose.result = vr::TrackingResult_Running_OK;
+     pose.deviceIsConnected = true;
+ 
+@@ -211,6 +234,12 @@ void Hmd::OnPoseUpdated(uint64_t targetTimestampNs, FfiDeviceMotion motion) {
+     pose.vecPosition[1] = motion.position[1];
+     pose.vecPosition[2] = motion.position[2];
+ 
++    if (!tracked) {
++        pose.result = vr::TrackingResult_Running_OutOfRange;
++        this->submit_pose(pose);
++        return;
++    }
++
+     this->submit_pose(pose);
+ 
+     m_poseHistory->OnPoseUpdated(targetTimestampNs, motion);
+diff --git a/alvr/server_openvr/cpp/alvr_server/alvr_server.cpp b/alvr/server_openvr/cpp/alvr_server/alvr_server.cpp
+index 3e2bbb0..142fcfb 100644
+--- a/alvr/server_openvr/cpp/alvr_server/alvr_server.cpp
++++ b/alvr/server_openvr/cpp/alvr_server/alvr_server.cpp
+@@ -14,6 +14,7 @@
+ #include "PoseHistory.h"
+ #include "Settings.h"
+ #include "TrackedDevice.h"
++#include "TrackingOverride.h"
+ #include "bindings.h"
+ #include "driverlog.h"
+ #include "openvr_driver_wrap.h"
+@@ -95,6 +96,7 @@ public:
+ 
+         VR_INIT_SERVER_DRIVER_CONTEXT(pContext);
+         InitDriverLog(vr::VRDriverLog());
++        tracking_override::Start();
+ 
+         if (this->early_hmd_initialization) {
+             auto hmd = new Hmd();
+@@ -109,6 +111,7 @@ public:
+     }
+     virtual void Cleanup() override {
+         Debug("DriverProvider::Cleanup");
++        tracking_override::Stop();
+ 
+         this->left_hand_tracker.reset();
+         this->right_hand_tracker.reset();
+@@ -222,7 +225,8 @@ void (*RegisterButtons)(void* instancePtr, unsigned long long deviceID);
+ void (*WaitForVSync)();
+ 
+ void CppInit(bool earlyHmdInitialization) {
+-    g_driver_provider.early_hmd_initialization = earlyHmdInitialization;
++    // There is no dashboard with the override, but SteamVR still wants its headset from the start.
++    g_driver_provider.early_hmd_initialization = earlyHmdInitialization || tracking_override::Enabled();
+ 
+     HookCrashHandler();
+ 
+@@ -259,7 +263,8 @@ bool InitializeStreaming() {
+         }
+ 
+         // Note: for controllers, hands and trackers don't bail out if registration fails
+-        if (Settings::Instance().m_enableControllers) {
++        // With the override the touchpro driver shows them.
++        if (Settings::Instance().m_enableControllers && !tracking_override::Enabled()) {
+             auto controllerSkeletonLevel = Settings::Instance().m_useSeparateHandTrackers
+                 ? vr::VRSkeletalTracking_Estimated
+                 : vr::VRSkeletalTracking_Partial;
+@@ -396,6 +401,9 @@ void SetTracking(
+ ) {
+     if (g_driver_provider.hmd) {
+         g_driver_provider.hmd->OnPoseUpdated(targetTimestampNs, headMotion);
++        if (tracking_override::Enabled()) {
++            tracking_override::Send(headMotion, leftHandData.controllerMotion, rightHandData.controllerMotion);
++        }
+     }
+ 
+     if (g_driver_provider.left_hand_tracker) {
+@@ -500,6 +508,10 @@ void SetBattery(unsigned long long deviceID, float gauge_value, bool is_plugged)
+ }
+ 
+ void SetButton(unsigned long long buttonID, FfiButtonValue value) {
++    if (tracking_override::Enabled()) {
++        tracking_override::Button(buttonID, value);
++        return;
++    }
+     if (LEFT_CONTROLLER_BUTTON_MAPPING.find(buttonID) != LEFT_CONTROLLER_BUTTON_MAPPING.end()) {
+         if (g_driver_provider.left_controller) {
+             g_driver_provider.left_controller->SetButton(buttonID, value);

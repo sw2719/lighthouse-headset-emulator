@@ -1,0 +1,7 @@
+# Yours: rooms, logs, serial numbers, addresses
+/data/
+# Made or fetched by build.py
+/build/
+/external/
+*.lnk
+__pycache__/
