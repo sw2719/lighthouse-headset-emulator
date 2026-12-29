@@ -49,6 +49,16 @@ Quest restarts.
 If something is wrong, `data/emulator.log` and SteamVR's logs in `data/logs` might be helpful.
 They have serial numbers and your network address in them, so look through them before you share them.
 
+## Licenses and disclaimers
+
+Licensed under the MIT License. See `LICENSE` for details.
+
+Check `THIRD_PARTY.md` for the tools and libraries used, and their licenses.
+
+This project is not, by any means, made, affiliated, or endorsed by Valve, Meta, or ALVR.
+Steam, SteamVR are trademarks of Valve Corporation.
+Meta, Meta Quest are trademarks of Meta Platforms, Inc.
+
 ## Project structure
 
 | | |
